@@ -1,0 +1,9 @@
+ollama>=0.6.2
+SQLAlchemy>=2.0.51
+fastapi>=0.141.1
+uvicorn>=0.49.0
+python-multipart>=0.0.32
+
+# optional drivers for connecting to non-SQLite databases via URL
+# psycopg2-binary   # Postgres
+# pymysql           # MySQL

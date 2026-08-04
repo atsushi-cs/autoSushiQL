@@ -7,8 +7,9 @@ GROUND_TRUTH = [
                             ("Restless and Wild", "Fast As a Shark")],  # or just a note on what to check
     },
     {
-        "question": "who's the artist for each track?"
-        "sql": "SELECT Album.Title, Track.Name, Artist.Name FROM Artist INNER JOIN Album ON Artist.ArtistId = Album.ArtistId INNER JOIN Track ON Album.AlbumId = Track.AlbumId LIMIT 5;"
+        "question": "who's the artist for each track?",
+        "sql": "SELECT Album.Title, Track.Name, Artist.Name FROM Artist INNER JOIN Album ON Artist.ArtistId = Album.ArtistId INNER JOIN Track ON Album.AlbumId = Track.AlbumId LIMIT 5;",
+        "expected_result": ""
 
     }
     # ...

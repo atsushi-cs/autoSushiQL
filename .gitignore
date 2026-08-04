@@ -17,3 +17,6 @@ venv/
 
 # Data (optional - remove if you want to commit the sample DB)
 data/*.sqlite
+
+# User-uploaded databases (served at runtime, never committed)
+data/uploads/
