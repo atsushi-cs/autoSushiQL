@@ -21,6 +21,21 @@ function isNumericValue(v) {
   return typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))
 }
 
+// X-axis choice that isn't a result column: the 1-based position of each row.
+const ROW_NUMBER = 'row'
+
+// SQL results may repeat a column name, so each column is identified by its
+// position; names are only labels, numbered when they occur more than once.
+function describeColumns(names) {
+  const seen = new Map()
+  return names.map((name, idx) => {
+    const n = (seen.get(name) ?? 0) + 1
+    seen.set(name, n)
+    const repeated = names.indexOf(name) !== names.lastIndexOf(name)
+    return { id: `c${idx}`, idx, label: repeated ? `${name} (${n})` : name }
+  })
+}
+
 // Values lead, labels follow; series keyed by a short stroke of its color.
 // React inserts all of this as text nodes, so untrusted column names are safe.
 function ChartTooltip({ active, payload, label }) {
@@ -44,16 +59,30 @@ const AXIS_TICK = { fontSize: 12, fill: 'var(--text-muted)' }
 export default function ChartBuilder({ data }) {
   const { columns, rows } = data
 
-  // numeric columns detected from the data; slot colors are assigned by a
-  // column's position in THIS list, so toggling series never repaints survivors
-  const numericColumns = useMemo(
-    () => columns.filter((c, idx) => rows.length > 0 && rows.every((r) => isNumericValue(r[idx]))),
-    [columns, rows],
-  )
-  const colorOf = (col) => SERIES_VARS[numericColumns.indexOf(col) % MAX_SERIES]
+  const cols = useMemo(() => describeColumns(columns), [columns])
+  const labelOf = (id) => cols.find((c) => c.id === id)?.label
 
-  const defaultX = columns.find((c) => !numericColumns.includes(c)) ?? columns[0]
-  const defaultY = numericColumns.find((c) => c !== defaultX)
+  // numeric columns detected from the data (all-null ones don't count); slot
+  // colors are assigned by a column's position in THIS list, so toggling series
+  // never repaints survivors
+  const numericIds = useMemo(
+    () =>
+      cols
+        .filter(
+          ({ idx }) =>
+            rows.every((r) => isNumericValue(r[idx])) &&
+            rows.some((r) => r[idx] !== null && r[idx] !== ''),
+        )
+        .map((c) => c.id),
+    [cols, rows],
+  )
+  const colorOf = (id) => SERIES_VARS[numericIds.indexOf(id) % MAX_SERIES]
+
+  // a lone numeric column can't be both axis and series, so plot it by row number
+  const defaultX =
+    cols.find((c) => !numericIds.includes(c.id))?.id ??
+    (numericIds.length === 1 ? ROW_NUMBER : cols[0]?.id)
+  const defaultY = numericIds.find((id) => id !== defaultX)
 
   const [chartType, setChartType] = useState('bar')
   const [xCol, setXCol] = useState(defaultX)
@@ -62,21 +91,22 @@ export default function ChartBuilder({ data }) {
   const [title, setTitle] = useState('')
 
   const chartData = useMemo(() => {
-    const xIdx = columns.indexOf(xCol)
-    return rows.map((row) => {
-      const point = { __x: row[xIdx] === null ? '—' : String(row[xIdx]) }
+    const xIdx = cols.find((c) => c.id === xCol)?.idx
+    return rows.map((row, i) => {
+      const x = xCol === ROW_NUMBER ? i + 1 : row[xIdx]
+      const point = { __x: x === null ? '—' : String(x) }
       for (const y of yCols) {
-        const v = row[columns.indexOf(y)]
+        const v = row[cols.find((c) => c.id === y)?.idx]
         point[y] = v === null || v === '' ? null : Number(v)
       }
       return point
     })
-  }, [columns, rows, xCol, yCols])
+  }, [cols, rows, xCol, yCols])
 
-  const selectableY = numericColumns.filter((c) => c !== xCol)
+  const selectableY = numericIds.filter((id) => id !== xCol)
   const activeY = yCols.filter((c) => selectableY.includes(c))
 
-  if (numericColumns.length === 0) {
+  if (numericIds.length === 0) {
     return <div className="chart-empty">No numeric columns in this result to chart.</div>
   }
 
@@ -120,7 +150,7 @@ export default function ChartBuilder({ data }) {
             <Bar
               key={col}
               dataKey={col}
-              name={col}
+              name={labelOf(col)}
               fill={colorOf(col)}
               maxBarSize={24}
               stackId={stacked && activeY.length > 1 ? 'stack' : undefined}
@@ -146,7 +176,7 @@ export default function ChartBuilder({ data }) {
             <Line
               key={col}
               dataKey={col}
-              name={col}
+              name={labelOf(col)}
               stroke={colorOf(col)}
               strokeWidth={2}
               strokeLinecap="round"
@@ -168,7 +198,7 @@ export default function ChartBuilder({ data }) {
             <Area
               key={col}
               dataKey={col}
-              name={col}
+              name={labelOf(col)}
               stroke={colorOf(col)}
               strokeWidth={2}
               fill={colorOf(col)}
@@ -197,7 +227,8 @@ export default function ChartBuilder({ data }) {
         <label className="chart-control">
           <span>X axis</span>
           <select value={xCol} onChange={(e) => setXCol(e.target.value)}>
-            {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+            {cols.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            <option value={ROW_NUMBER}>Row number</option>
           </select>
         </label>
         <div className="chart-control">
@@ -211,7 +242,7 @@ export default function ChartBuilder({ data }) {
                 onClick={() => toggleY(col)}
               >
                 <span className="series-swatch" style={{ background: colorOf(col) }} />
-                {col}
+                {labelOf(col)}
               </button>
             ))}
           </div>
@@ -251,7 +282,7 @@ export default function ChartBuilder({ data }) {
                 className={chartType === 'line' ? 'legend-key-line' : 'legend-key-rect'}
                 style={{ background: colorOf(col) }}
               />
-              {col}
+              {labelOf(col)}
             </span>
           ))}
         </div>

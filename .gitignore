@@ -20,3 +20,6 @@ data/*.sqlite
 
 # User-uploaded databases (served at runtime, never committed)
 data/uploads/
+
+# Eval runs (summaries worth keeping go in progress.md)
+eval_results/

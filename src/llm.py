@@ -1,7 +1,13 @@
-import requests
+"""Step 1 of the build: a single model call with no tools or retries.
+
+Kept for comparison with the agent loop. Run it with `python src/llm.py`.
+"""
+
+import ollama
+
+from config import SAMPLE_DATABASE
 from db import extract_schema
 
-DATA = "data/Chinook_Sqlite.sqlite"
 
 def ask_llm(question, schema, model="llama3.1:8b"):
     sys_msg = ("You are a SQL assistant that converts natural language questions into SQLite queries." 
@@ -14,15 +20,8 @@ def ask_llm(question, schema, model="llama3.1:8b"):
     {"role": "user", "content": question}
     ]
 
-    response = requests.post(
-        "http://localhost:11434/api/chat",
-        json={
-            "model": model,
-            "messages": messages,
-            "stream": False
-        }
-    )
-    
-    print(response.json())
+    return ollama.Client(timeout=180).chat(model=model, messages=messages).message.content
 
-ask_llm("who's the artist for each track", extract_schema(DATA))
+
+if __name__ == "__main__":
+    print(ask_llm("who's the artist for each track", extract_schema(SAMPLE_DATABASE)))

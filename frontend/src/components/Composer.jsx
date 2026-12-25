@@ -1,9 +1,11 @@
 import { useRef, useState, useEffect } from 'react'
 
 export default function Composer({
-  onSend, disabled, databases, activeDb, onSelectDb, onUploadFile, onConnectUrl, busyLabel,
+  onSend, onStop, streaming, canFollowUp, disabled, databases, activeDb, onSelectDb,
+  models, activeModel, onSelectModel, onUploadFile, onConnectUrl, busyLabel,
 }) {
   const [value, setValue] = useState('')
+  const [followUp, setFollowUp] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [showUrlForm, setShowUrlForm] = useState(false)
   const [url, setUrl] = useState('')
@@ -32,7 +34,9 @@ export default function Composer({
     const q = value.trim()
     if (!q || disabled) return
     setValue('')
-    onSend(q)
+    onSend(q, followUp && canFollowUp)
+    // off again each time: small models get unrelated questions wrong when they see earlier SQL
+    setFollowUp(false)
   }
 
   const onKeyDown = (e) => {
@@ -71,11 +75,12 @@ export default function Composer({
       <textarea
         ref={textareaRef}
         rows={1}
+        maxLength={10000}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder="Ask a question about your data…"
-        disabled={disabled}
+        aria-label="Question"
       />
 
       <div className="composer-bar">
@@ -124,19 +129,54 @@ export default function Composer({
             ))}
           </select>
 
+          <select
+            className="db-select"
+            value={activeModel}
+            onChange={(e) => onSelectModel(e.target.value)}
+            title="Model"
+            aria-label="Model"
+          >
+            {!activeModel && <option value="">Pick a model</option>}
+            {[...new Set(models.map((m) => m.group))].map((group) => (
+              <optgroup key={group} label={group}>
+                {models.filter((m) => m.group === group).map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+
+          {canFollowUp && (
+            <button
+              type="button"
+              className={`pill-btn follow-up ${followUp ? 'active' : ''}`}
+              aria-pressed={followUp}
+              onClick={() => setFollowUp(!followUp)}
+              title="Turn on for questions that build on the last answer, like “and in 2012?”"
+            >
+              Follow up
+            </button>
+          )}
+
           {busyLabel && <span className="composer-busy">{busyLabel}</span>}
         </div>
 
-        <button
-          type="button"
-          className="send-btn"
-          onClick={submit}
-          disabled={disabled || !value.trim()}
-          aria-label="Send"
-          title="Send"
-        >
-          ↑
-        </button>
+        {streaming ? (
+          <button type="button" className="send-btn" onClick={onStop} aria-label="Stop" title="Stop">
+            <span className="stop-icon" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="send-btn"
+            onClick={submit}
+            disabled={disabled || !value.trim()}
+            aria-label="Send"
+            title="Send"
+          >
+            ↑
+          </button>
+        )}
       </div>
     </div>
   )

@@ -17,7 +17,7 @@ export default function ToolLog({ entries, streaming }) {
 
   if (entries.length === 0 && !streaming) return null
 
-  const queryCount = entries.filter((e) => e.type === 'tool_call').length
+  const queryCount = entries.filter((e) => e.type === 'tool_call' && e.name === 'run_query').length
   const label = streaming
     ? queryCount === 0 ? 'Thinking' : `Running query ${queryCount}`
     : `Ran ${queryCount} ${queryCount === 1 ? 'query' : 'queries'}`
@@ -43,8 +43,8 @@ export default function ToolLog({ entries, streaming }) {
             if (entry.type === 'tool_call') {
               return (
                 <div key={i} className="tool-log-call">
-                  <span className="tool-log-tag">SQL</span>
-                  <code>{entry.sql || entry.name}</code>
+                  <span className="tool-log-tag">{entry.sql ? 'SQL' : 'TOOL'}</span>
+                  <code>{entry.sql || `${entry.name} ${JSON.stringify(entry.arguments ?? {})}`}</code>
                 </div>
               )
             }
@@ -58,7 +58,7 @@ export default function ToolLog({ entries, streaming }) {
             )
           })}
           {streaming && entries.length === 0 && (
-            <div className="tool-log-text">Reading the schema…</div>
+            <div className="tool-log-text">Waiting for the model…</div>
           )}
         </div>
       )}

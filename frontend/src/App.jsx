@@ -1,67 +1,127 @@
 import { useEffect, useRef, useState } from 'react'
-import { listDatabases, uploadDatabase, connectDatabase, streamAsk } from './api'
+import { listDatabases, listModels, uploadDatabase, connectDatabase, streamAsk } from './api'
 import Composer from './components/Composer'
 import Message from './components/Message'
+
+const MAX_HISTORY_TURNS = 5 // the backend accepts at most this many
+
+// The conversation a follow-up belongs to: the last answer, plus the ones it followed up on.
+// Stops at a change of database or of where the model runs, so that what was asked of a
+// local model never reaches a cloud one.
+function buildHistory(messages, databaseId, destination) {
+  const turns = []
+  for (const m of messages.toReversed()) {
+    if (m.role !== 'assistant' || !m.answer) continue
+    if (m.databaseId !== databaseId || m.destination !== destination) break
+    const latest = m.results[m.results.length - 1]
+    // once the SQL was edited, the old answer no longer describes the result
+    turns.unshift({ question: m.question, sql: latest?.sql ?? null, answer: latest?.edited ? null : m.answer })
+    if (!m.followUp || turns.length === MAX_HISTORY_TURNS) break
+  }
+  return turns
+}
+
+let nextMessageId = 0
 
 export default function App() {
   const [messages, setMessages] = useState([])
   const [streaming, setStreaming] = useState(false)
-  const [databases, setDatabases] = useState([{ database_id: 'default', label: 'Chinook (sample)' }])
-  const [activeDb, setActiveDb] = useState('default')
+  const [databases, setDatabases] = useState([])
+  const [activeDb, setActiveDb] = useState('')
+  const [models, setModels] = useState([])
+  const [activeModel, setActiveModel] = useState('')
+  const [modelNotice, setModelNotice] = useState('')
   const [busyLabel, setBusyLabel] = useState('')
   const [toast, setToast] = useState('')
   const scrollRef = useRef(null)
+  const abortRef = useRef(null)
 
   const isHero = messages.length === 0
+  const destination = models.find((m) => m.id === activeModel)?.group
+  const thread = buildHistory(messages, activeDb, destination)
+
+  const loadModels = () => {
+    listModels()
+      .then((listed) => {
+        setModels(listed.models)
+        setActiveModel((current) => current || listed.default || '')
+        setModelNotice(listed.notice || '')
+      })
+      .catch((e) => setModelNotice(e.message))
+  }
 
   useEffect(() => {
-    listDatabases().then(setDatabases).catch(() => {})
+    listDatabases()
+      .then((listed) => {
+        // merge, so a slow first listing can't drop a database added in the meantime
+        setDatabases((prev) => [
+          ...listed,
+          ...prev.filter((p) => !listed.some((d) => d.database_id === p.database_id)),
+        ])
+        setActiveDb((current) => current || listed[0]?.database_id || '')
+      })
+      .catch(() => showToast('Could not reach the backend'))
+    loadModels()
   }, [])
 
+  // follow the conversation while it streams, but don't jump when an old result is edited
   useEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
+    if (el && streaming) el.scrollTop = el.scrollHeight
+  }, [messages, streaming])
 
   const showToast = (text) => {
     setToast(text)
     setTimeout(() => setToast(''), 4000)
   }
 
-  const updateLast = (updater) => {
-    setMessages((prev) => {
-      const next = [...prev]
-      next[next.length - 1] = updater(next[next.length - 1])
-      return next
-    })
+  const updateMessage = (id, updater) => {
+    setMessages((prev) => prev.map((m) => (m.id === id ? updater(m) : m)))
   }
 
-  const send = async (question) => {
+  const send = async (question, followUp) => {
+    const id = ++nextMessageId
+    const history = followUp ? thread : []
+    const update = (updater) => updateMessage(id, updater)
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: question },
-      { role: 'assistant', toolEvents: [], answer: '', data: null, error: '', streaming: true },
+      { id: `q${id}`, role: 'user', content: question },
+      {
+        id, role: 'assistant', question, followUp, destination, databaseId: activeDb, toolEvents: [], answer: '',
+        results: [], error: '', stopped: false, streaming: true,
+      },
     ])
     setStreaming(true)
+    const controller = new AbortController()
+    abortRef.current = controller
     try {
-      await streamAsk(question, activeDb, (event) => {
+      await streamAsk({
+        question, databaseId: activeDb, model: activeModel, history, signal: controller.signal,
+      }, (event) => {
         if (event.type === 'final') {
-          updateLast((m) => ({ ...m, answer: event.answer, streaming: false }))
+          update((m) => ({ ...m, answer: event.answer, grounded: event.grounded, streaming: false }))
         } else if (event.type === 'data') {
-          updateLast((m) => ({ ...m, data: event }))
+          update((m) => ({ ...m, results: [...m.results, event] }))
         } else if (event.type === 'error') {
-          updateLast((m) => ({ ...m, error: event.detail, streaming: false }))
+          update((m) => ({ ...m, error: event.detail, streaming: false }))
         } else {
           // text / tool_call / tool_result all land in the thinking log
-          updateLast((m) => ({ ...m, toolEvents: [...m.toolEvents, event] }))
+          update((m) => ({ ...m, toolEvents: [...m.toolEvents, event] }))
         }
       })
     } catch (e) {
-      updateLast((m) => ({ ...m, error: e.message, streaming: false }))
+      if (controller.signal.aborted) update((m) => ({ ...m, stopped: true }))
+      else update((m) => ({ ...m, error: e.message }))
     } finally {
-      updateLast((m) => ({ ...m, streaming: false }))
+      update((m) => ({ ...m, streaming: false }))
       setStreaming(false)
     }
+  }
+
+  const editResult = (id, index, result) => {
+    updateMessage(id, (m) => ({
+      ...m, results: m.results.map((r, i) => (i === index ? { ...result, edited: true } : r)),
+    }))
   }
 
   const handleUpload = async (file) => {
@@ -100,7 +160,14 @@ export default function App() {
 
       <main className="scroll-area" ref={scrollRef}>
         <div className="thread">
-          {messages.map((m, i) => <Message key={i} message={m} />)}
+          {messages.map((m) => (
+            <Message
+              key={m.id}
+              message={m}
+              onEditResult={(index, result) => editResult(m.id, index, result)}
+              onNotice={showToast}
+            />
+          ))}
         </div>
       </main>
 
@@ -112,16 +179,31 @@ export default function App() {
       <div className="composer-wrap">
         <Composer
           onSend={send}
-          disabled={streaming}
+          onStop={() => abortRef.current?.abort()}
+          streaming={streaming}
+          canFollowUp={thread.length > 0}
+          disabled={streaming || !!busyLabel || !activeDb || !activeModel}
           databases={databases}
           activeDb={activeDb}
           onSelectDb={setActiveDb}
+          models={models}
+          activeModel={activeModel}
+          onSelectModel={setActiveModel}
           onUploadFile={handleUpload}
           onConnectUrl={handleConnectUrl}
           busyLabel={busyLabel}
         />
         <div className="composer-hint">
-          {isHero ? 'Upload a SQLite file with + or query the sample music store.' : ''}
+          {!activeDb
+            ? 'Add a database with + to start.'
+            : !activeModel
+              ? (
+                <>
+                  {modelNotice || 'Pick a model to start.'}{' '}
+                  {modelNotice && <button type="button" className="link-btn" onClick={loadModels}>Check again</button>}
+                </>
+              )
+            : isHero ? 'Upload a SQLite file with + or query the sample music store.' : ''}
         </div>
       </div>
 
